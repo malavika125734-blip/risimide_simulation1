@@ -1,0 +1,61 @@
+#include "halo.h"
+
+#define printf sim_printf
+extern int sim_printf(const char* fmt, ...);
+
+void fw_main(void) {
+    WRITE_REGISTER(0x40000000, 0x07);
+    delay_us(20);
+
+    int steps_to_home = 0;
+
+    WRITE_REGISTER(0x40000008, 0x01);
+    delay_us(20);
+
+    while ((READ_REGISTER(0x40000004) & 0x08) == 0) {
+        WRITE_REGISTER(0x40000008, 0x05);
+        delay_us(20);
+        WRITE_REGISTER(0x40000008, 0x01);
+        delay_us(200);
+
+        steps_to_home = steps_to_home + 1;
+    }
+
+    int steps_to_end = 0;
+
+    WRITE_REGISTER(0x40000008, 0x03);
+    delay_us(20);
+
+    while ((READ_REGISTER(0x40000004) & 0x10) == 0) {
+        WRITE_REGISTER(0x40000008, 0x07);
+        delay_us(20);
+        WRITE_REGISTER(0x40000008, 0x03);
+        delay_us(200);
+
+        steps_to_end = steps_to_end + 1;
+    }
+
+    float step_size = 0.1f;
+    float end_height = steps_to_end * step_size;
+
+    float startup_height = steps_to_home * step_size;
+    float max_rise = end_height - startup_height;
+
+    float height_after_5_down = startup_height - (5 * step_size);
+    if (height_after_5_down < 0.0f) {
+        height_after_5_down = 0.0f;
+    }
+
+    int steps_for_10mm = 10.0f / step_size;
+    float height_from_end = end_height - (5 * step_size);
+
+    printf("<t:i> <m:fw> 1. Startup height: %.2f\n", startup_height);
+    printf("<t:i> <m:fw> 2. Max rise from initial: %.2f\n", max_rise);
+    printf("<t:i> <m:fw> 3. Height after 5 steps down from initial: %.2f\n", height_after_5_down);
+    printf("<t:i> <m:fw> 4. Steps to raise 10 mm from home: %d\n", steps_for_10mm);
+    printf("<t:i> <m:fw> 5. Height after 5 steps down from end: %.2f\n", height_from_end);
+
+    while (1) {
+        delay_us(10);
+    }
+}
