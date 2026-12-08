@@ -1,61 +1,70 @@
 #include "halo.h"
 
+
+
+
 #define printf sim_printf
 extern int sim_printf(const char* fmt, ...);
 
-void fw_main(void) {
-    WRITE_REGISTER(0x40000000, 0x07);
+
+
+
+#define GPIO_DIR  0x40000000
+#define GPIO_IN   0x40000004
+#define GPIO_OUT  0x40000008
+
+
+
+
+#define TOTAL_MM  18.5
+
+
+void fw_main(void)
+{
+    int steps = 0;
+
+
+
+
+    WRITE_REGISTER(GPIO_DIR, 0x07);
+    WRITE_REGISTER(GPIO_OUT, 0x01);
     delay_us(20);
 
-    int steps_to_home = 0;
 
-    WRITE_REGISTER(0x40000008, 0x01);
-    delay_us(20);
 
-    while ((READ_REGISTER(0x40000004) & 0x08) == 0) {
-        WRITE_REGISTER(0x40000008, 0x05);
+
+    while (!(READ_REGISTER(GPIO_IN) & 0x08))
+    {
+        WRITE_REGISTER(GPIO_OUT, 0x05);
         delay_us(20);
-        WRITE_REGISTER(0x40000008, 0x01);
+        WRITE_REGISTER(GPIO_OUT, 0x01);
         delay_us(200);
-
-        steps_to_home = steps_to_home + 1;
+        steps++;
     }
 
-    int steps_to_end = 0;
 
-    WRITE_REGISTER(0x40000008, 0x03);
-    delay_us(20);
 
-    while ((READ_REGISTER(0x40000004) & 0x10) == 0) {
-        WRITE_REGISTER(0x40000008, 0x07);
-        delay_us(20);
-        WRITE_REGISTER(0x40000008, 0x03);
-        delay_us(200);
 
-        steps_to_end = steps_to_end + 1;
+    if (!(READ_REGISTER(GPIO_IN) & 0x08))
+    {
+        printf("<t:i> <m:fw> ERROR: HOME not reached\n");
+        while (1) delay_us(10);
     }
 
-    float step_size = 0.1f;
-    float end_height = steps_to_end * step_size;
 
-    float startup_height = steps_to_home * step_size;
-    float max_rise = end_height - startup_height;
 
-    float height_after_5_down = startup_height - (5 * step_size);
-    if (height_after_5_down < 0.0f) {
-        height_after_5_down = 0.0f;
-    }
 
-    int steps_for_10mm = 10.0f / step_size;
-    float height_from_end = end_height - (5 * step_size);
+    printf("<t:i> <m:fw> Initial height above ground: %dmm\n", steps);
+    printf("<t:i> <m:fw> Remaining upward travel from initial position: %.1fmm\n", TOTAL_MM - steps);
+    printf("<t:i> <m:fw> Height after 5 steps down from initial position: %dmm\n", steps - 5);
+    printf("<t:i> <m:fw> Steps to raise 10mm from the home: %d steps\n", 10);
+    printf("<t:i> <m:fw> Height after five steps down from the end: %.1fmm\n", TOTAL_MM - 5);
 
-    printf("<t:i> <m:fw> 1. Startup height: %.2f\n", startup_height);
-    printf("<t:i> <m:fw> 2. Max rise from initial: %.2f\n", max_rise);
-    printf("<t:i> <m:fw> 3. Height after 5 steps down from initial: %.2f\n", height_after_5_down);
-    printf("<t:i> <m:fw> 4. Steps to raise 10 mm from home: %d\n", steps_for_10mm);
-    printf("<t:i> <m:fw> 5. Height after 5 steps down from end: %.2f\n", height_from_end);
 
-    while (1) {
+
+
+    while (1)
+    {
         delay_us(10);
     }
 }
