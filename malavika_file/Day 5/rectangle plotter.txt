@@ -1,0 +1,190 @@
+#include "halo.h"
+
+#define printf sim_printf
+extern int sim_printf(const char *fmt, ...);
+
+// GPIO0 registers
+#define GPIO0_DIR  0x40000000
+#define GPIO0_IN   0x40000004
+#define GPIO0_OUT  0x40000008
+
+// GPIO1 registers
+#define GPIO1_DIR  0x40000400
+#define GPIO1_IN   0x40000404
+#define GPIO1_OUT  0x40000408
+
+// Step sizes in cm
+#define X_STEP 0.01f
+#define Z_STEP 0.01f
+#define Y_STEP 0.2f
+
+// GPIO output masks
+#define X_ENABLE (1 << 0)
+#define X_DIR    (1 << 1)
+#define X_STEP_PIN (1 << 2)
+
+#define Y_ENABLE (1 << 5)
+#define Y_DIR    (1 << 6)
+#define Y_STEP_PIN (1 << 7)
+
+#define Z_ENABLE (1 << 2)
+#define Z_DIR    (1 << 3)
+#define Z_STEP_PIN (1 << 4)
+
+// Sensor masks
+#define X_HOME (1 << 3)
+#define X_END  (1 << 4)
+
+#define Z_HOME (1 << 5)
+#define Z_END  (1 << 6)
+
+// Change direction levels if motor directions are reversed
+#define DIR_END 1
+#define DIR_HOME 0
+
+// Assumes sensors are active HIGH
+#define SENSOR_ACTIVE(v, m) (((v) & (m)) != 0)
+
+unsigned int out0 = 0;
+unsigned int out1 = 0;
+
+void delay_motor(void)
+{
+    volatile int i;
+    for(i = 0; i < 500; i++);
+}
+
+void pulse_x(void)
+{
+    out0 |= X_STEP_PIN;
+    WRITE_REGISTER(GPIO0_OUT, out0);
+    delay_motor();
+
+    out0 &= ~X_STEP_PIN;
+    WRITE_REGISTER(GPIO0_OUT, out0);
+    delay_motor();
+}
+
+void pulse_z(void)
+{
+    out1 |= Z_STEP_PIN;
+    WRITE_REGISTER(GPIO1_OUT, out1);
+    delay_motor();
+
+    out1 &= ~Z_STEP_PIN;
+    WRITE_REGISTER(GPIO1_OUT, out1);
+    delay_motor();
+}
+
+// Move X axis and stop at its limit sensor
+void move_x(int direction, int steps)
+{
+    int i;
+
+    if(direction == DIR_END)
+        out0 |= X_DIR;
+    else
+        out0 &= ~X_DIR;
+
+    WRITE_REGISTER(GPIO0_OUT, out0);
+
+    for(i = 0; i < steps; i++)
+    {
+        unsigned int sensor = READ_REGISTER(GPIO0_IN);
+
+        if(direction == DIR_END &&
+           SENSOR_ACTIVE(sensor, X_END))
+            break;
+
+        if(direction == DIR_HOME &&
+           SENSOR_ACTIVE(sensor, X_HOME))
+            break;
+
+        pulse_x();
+    }
+}
+
+// Move Z axis and stop at its limit sensor
+void move_z(int direction, int steps)
+{
+    int i;
+
+    if(direction == DIR_END)
+        out1 |= Z_DIR;
+    else
+        out1 &= ~Z_DIR;
+
+    WRITE_REGISTER(GPIO1_OUT, out1);
+
+    for(i = 0; i < steps; i++)
+    {
+        unsigned int sensor = READ_REGISTER(GPIO1_IN);
+
+        if(direction == DIR_END &&
+           SENSOR_ACTIVE(sensor, Z_END))
+            break;
+
+        if(direction == DIR_HOME &&
+           SENSOR_ACTIVE(sensor, Z_HOME))
+            break;
+
+        pulse_z();
+    }
+}
+
+void fw_main(void)
+{
+    float length = 2.0f;
+    float breadth = 3.0f;
+    float area;
+
+    int x_steps;
+    int z_steps;
+
+    // Calculate area
+    area = length * breadth;
+
+    // Calculate required motor steps
+    x_steps = (int)(length / X_STEP + 0.5f);
+    z_steps = (int)(breadth / Z_STEP + 0.5f);
+
+    printf("XYZ PLOTTER\n");
+
+    printf("Length = %f cm\n", length);
+    printf("Breadth = %f cm\n", breadth);
+
+    printf("Area = %f cm2\n", area);
+
+    printf("X steps = %d\n", x_steps);
+    printf("Z steps = %d\n", z_steps);
+
+    // Configure GPIO directions
+    WRITE_REGISTER(GPIO0_DIR, 0x07);
+    WRITE_REGISTER(GPIO1_DIR, 0x1C);
+
+    // Enable X and Z motors
+    out0 = X_ENABLE;
+    out1 = Z_ENABLE;
+
+    WRITE_REGISTER(GPIO0_OUT, out0);
+    WRITE_REGISTER(GPIO1_OUT, out1);
+
+    // Rectangle drawing sequence:
+    // Assumes pen is already lowered.
+
+    printf("Drawing rectangle...\n");
+
+    // 1. Move X towards END
+    move_x(DIR_END, x_steps);
+
+    // 2. Move Z towards END
+    move_z(DIR_END, z_steps);
+
+    // 3. Move X towards HOME
+    move_x(DIR_HOME, x_steps);
+
+    // 4. Move Z towards HOME
+    move_z(DIR_HOME, z_steps);
+
+    printf("Rectangle movement completed\n");
+}
