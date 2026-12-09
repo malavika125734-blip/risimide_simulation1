@@ -1,0 +1,262 @@
+#include "halo.h"
+#include <math.h>
+
+#define printf sim_printf
+extern int sim_printf(const char *fmt, ...);
+
+/* GPIO registers */
+#define GPIO0_DIR 0x40000000
+#define GPIO0_IN  0x40000004
+#define GPIO0_OUT 0x40000008
+
+#define GPIO1_DIR 0x40000400
+#define GPIO1_IN  0x40000404
+#define GPIO1_OUT 0x40000408
+
+/* X-axis pins (GPIO0) */
+#define X_ENABLE (1 << 0)
+#define X_DIR    (1 << 1)
+#define X_STEP   (1 << 2)
+#define X_HOME   (1 << 3)
+#define X_END    (1 << 4)
+
+/* Y-axis pen pins (GPIO0) */
+#define Y_ENABLE   (1 << 5)
+#define Y_DIR      (1 << 6)
+#define Y_STEP_PIN (1 << 7)
+
+/* Z-axis pins (GPIO1) */
+#define Z_ENABLE (1 << 2)
+#define Z_DIR    (1 << 3)
+#define Z_STEP   (1 << 4)
+#define Z_HOME   (1 << 5)
+#define Z_END    (1 << 6)
+
+#define Y_UP_DIR     Y_DIR
+#define Y_DOWN_DIR   0
+#define Y_LIFT_STEPS 5
+
+#define STEPS_PER_CM 100
+#define MAX_STEPS    20000
+#define PI           3.14159265f
+
+int cur_x = 0, cur_z = 0;
+
+void delay(void)
+{
+    volatile int i;
+    for (i = 0; i < 100; i++);
+}
+
+void step_x(int direction)
+{
+    int base = X_ENABLE | Y_ENABLE | direction;
+    WRITE_REGISTER(GPIO0_OUT, base);
+    delay();
+    WRITE_REGISTER(GPIO0_OUT, base | X_STEP);
+    delay();
+    WRITE_REGISTER(GPIO0_OUT, base);
+    delay();
+}
+
+void step_y(int direction)
+{
+    int base = X_ENABLE | Y_ENABLE | direction;
+    WRITE_REGISTER(GPIO0_OUT, base);
+    delay();
+    WRITE_REGISTER(GPIO0_OUT, base | Y_STEP_PIN);
+    delay();
+    WRITE_REGISTER(GPIO0_OUT, base);
+    delay();
+}
+
+void step_z(int direction)
+{
+    int base = Z_ENABLE | direction;
+    WRITE_REGISTER(GPIO1_OUT, base);
+    delay();
+    WRITE_REGISTER(GPIO1_OUT, base | Z_STEP);
+    delay();
+    WRITE_REGISTER(GPIO1_OUT, base);
+    delay();
+}
+
+void pen_up(void)
+{
+    int i;
+    for (i = 0; i < Y_LIFT_STEPS; i++)
+        step_y(Y_UP_DIR);
+}
+
+void pen_down(void)
+{
+    int i;
+    for (i = 0; i < Y_LIFT_STEPS; i++)
+        step_y(Y_DOWN_DIR);
+}
+
+int home_x(void)
+{
+    int count = 0;
+    while (!(READ_REGISTER(GPIO0_IN) & X_HOME))
+    {
+        if (count >= MAX_STEPS) return 0;
+        step_x(0);
+        count++;
+    }
+    return 1;
+}
+
+int home_z(void)
+{
+    int count = 0;
+    while (!(READ_REGISTER(GPIO1_IN) & Z_HOME))
+    {
+        if (count >= MAX_STEPS) return 0;
+        step_z(0);
+        count++;
+    }
+    return 1;
+}
+
+int move_x(int steps)
+{
+    int count = 0;
+    int total = (steps >= 0) ? steps : -steps;
+    int direction = (steps >= 0) ? X_DIR : 0;
+
+    while (count < total)
+    {
+        if (steps >= 0 && (READ_REGISTER(GPIO0_IN) & X_END))  break;
+        if (steps < 0  && (READ_REGISTER(GPIO0_IN) & X_HOME)) break;
+        step_x(direction);
+        count++;
+    }
+    return (steps >= 0) ? count : -count;
+}
+
+int move_z(int steps)
+{
+    int count = 0;
+    int total = (steps >= 0) ? steps : -steps;
+    int direction = (steps >= 0) ? Z_DIR : 0;
+
+    while (count < total)
+    {
+        if (steps >= 0 && (READ_REGISTER(GPIO1_IN) & Z_END))  break;
+        if (steps < 0  && (READ_REGISTER(GPIO1_IN) & Z_HOME)) break;
+        step_z(direction);
+        count++;
+    }
+    return (steps >= 0) ? count : -count;
+}
+
+int cm_to_steps(float cm)
+{
+    return (int)(cm * STEPS_PER_CM + 0.5f);
+}
+
+int go_to(float x_cm, float z_cm)
+{
+    int tx = cm_to_steps(x_cm);
+    int tz = cm_to_steps(z_cm);
+    int dx = tx - cur_x;
+    int dz = tz - cur_z;
+
+    if (dx != 0 && move_x(dx) != dx) return 0;
+    if (dz != 0 && move_z(dz) != dz) return 0;
+
+    cur_x = tx;
+    cur_z = tz;
+    return 1;
+}
+
+int draw_ellipse(float cx, float cz, float rx, float rz,
+                 float start_deg, float end_deg, int segs)
+{
+    int i;
+    float a0 = start_deg * (PI / 180.0f);
+
+    pen_up();
+    if (!go_to(cx + rx * cosf(a0), cz + rz * sinf(a0)))
+        return 0;
+
+    pen_down();
+    for (i = 1; i <= segs; i++)
+    {
+        float deg = start_deg + ((end_deg - start_deg) * i) / segs;
+        float rad = deg * (PI / 180.0f);
+        if (!go_to(cx + rx * cosf(rad), cz + rz * sinf(rad)))
+        {
+            pen_up();
+            return 0;
+        }
+    }
+    pen_up();
+    return 1;
+}
+
+int draw_line(float x0, float z0, float x1, float z1, int segs)
+{
+    int i;
+
+    pen_up();
+    if (!go_to(x0, z0))
+        return 0;
+
+    pen_down();
+    for (i = 1; i <= segs; i++)
+    {
+        float t = (float)i / segs;
+        if (!go_to(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t))
+        {
+            pen_up();
+            return 0;
+        }
+    }
+    pen_up();
+    return 1;
+}
+
+void fw_main(void)
+{
+    WRITE_REGISTER(GPIO0_DIR, 0xE7);
+    WRITE_REGISTER(GPIO1_DIR, 0x1C);
+    WRITE_REGISTER(GPIO0_OUT, X_ENABLE | Y_ENABLE);
+    WRITE_REGISTER(GPIO1_OUT, Z_ENABLE);
+
+    pen_up();
+    if (!home_x() || !home_z())
+    {
+        printf("HOME sensor not detected\n");
+        return;
+    }
+    cur_x = 0;
+    cur_z = 0;
+
+    if (!draw_ellipse(4.25f, 3.25f, 2.60f, 2.60f,   0.0f, 360.0f, 180) || /* Outer head */
+        !draw_ellipse(4.25f, 2.95f, 2.15f, 2.15f,   0.0f, 360.0f, 150) || /* Inner face */
+        !draw_ellipse(3.75f, 4.35f, 0.50f, 0.62f,   0.0f, 360.0f,  60) || /* Left eye */
+        !draw_ellipse(4.75f, 4.35f, 0.50f, 0.62f,   0.0f, 360.0f,  60) || /* Right eye */
+        !draw_ellipse(3.92f, 4.25f, 0.14f, 0.14f,   0.0f, 360.0f,  24) || /* Left pupil */
+        !draw_ellipse(4.58f, 4.25f, 0.14f, 0.14f,   0.0f, 360.0f,  24) || /* Right pupil */
+        !draw_ellipse(4.25f, 3.62f, 0.24f, 0.24f,   0.0f, 360.0f,  36) || /* Nose */
+        !draw_line(4.25f, 3.38f, 4.25f, 2.15f, 25)                     || /* Philtrum */
+        !draw_ellipse(4.25f, 3.25f, 1.45f, 1.25f, 205.0f, 335.0f,  70) || /* Smile */
+        !draw_line(3.55f, 3.20f, 2.30f, 3.45f, 25)                     || /* Left whisker 1 */
+        !draw_line(3.55f, 2.95f, 2.25f, 2.95f, 25)                     || /* Left whisker 2 */
+        !draw_line(3.55f, 2.70f, 2.30f, 2.40f, 25)                     || /* Left whisker 3 */
+        !draw_line(4.95f, 3.20f, 6.20f, 3.45f, 25)                     || /* Right whisker 1 */
+        !draw_line(4.95f, 2.95f, 6.25f, 2.95f, 25)                     || /* Right whisker 2 */
+        !draw_line(4.95f, 2.70f, 6.20f, 2.40f, 25)                     || /* Right whisker 3 */
+        !draw_line(2.75f, 1.05f, 5.75f, 1.05f, 30)                     || /* Collar */
+        !draw_ellipse(4.25f, 0.82f, 0.26f, 0.26f,   0.0f, 360.0f,  36))   /* Bell */
+    {
+        printf("Limit reached. Stopping.\n");
+        return;
+    }
+
+    printf("DORAEMON COMPLETED\n");
+    WRITE_REGISTER(GPIO0_OUT, 0);
+    WRITE_REGISTER(GPIO1_OUT, 0);
+}
