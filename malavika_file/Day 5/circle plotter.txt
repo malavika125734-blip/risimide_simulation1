@@ -1,0 +1,263 @@
+
+#include "halo.h"
+#include <math.h>
+
+#define printf sim_printf
+extern int sim_printf(const char* fmt, ...);
+
+/* GPIO registers */
+#define X_DIR_REG  0x40000000
+#define X_IN_REG   0x40000004
+#define X_OUT_REG  0x40000008
+
+#define Z_DIR_REG  0x40000400
+#define Z_IN_REG   0x40000404
+#define Z_OUT_REG  0x40000408
+
+/* X-axis pins */
+#define X_ENABLE   (1 << 0)
+#define X_DIRECTION (1 << 1)
+#define X_STEP     (1 << 2)
+
+#define X_HOME     (1 << 3)
+#define X_END      (1 << 4)
+
+/* Z-axis pins */
+#define Z_ENABLE   (1 << 2)
+#define Z_DIRECTION (1 << 3)
+#define Z_STEP     (1 << 4)
+
+#define Z_HOME     (1 << 5)
+#define Z_END      (1 << 6)
+
+/* Circle settings */
+#define STEPS_PER_CM 100
+
+#define CENTER_X 4.25f
+#define CENTER_Z 3.25f
+#define RADIUS   3.0f
+
+#define PI 3.14159265f
+#define MAX_STEPS 10000
+
+void delay(void)
+{
+    volatile int i;
+    for (i = 0; i < 100; i++);
+}
+
+/* X-axis step */
+void step_x(int direction)
+{
+    unsigned int value = X_ENABLE;
+
+    if (direction)
+        value |= X_DIRECTION;
+
+    WRITE_REGISTER(X_OUT_REG, value);
+    delay();
+
+    WRITE_REGISTER(X_OUT_REG, value | X_STEP);
+    delay();
+
+    WRITE_REGISTER(X_OUT_REG, value);
+    delay();
+}
+
+/* Z-axis step */
+void step_z(int direction)
+{
+    unsigned int value = Z_ENABLE;
+
+    if (direction)
+        value |= Z_DIRECTION;
+
+    WRITE_REGISTER(Z_OUT_REG, value);
+    delay();
+
+    WRITE_REGISTER(Z_OUT_REG, value | Z_STEP);
+    delay();
+
+    WRITE_REGISTER(Z_OUT_REG, value);
+    delay();
+}
+
+/* Move X axis to HOME */
+int home_x(void)
+{
+    int count = 0;
+
+    while ((READ_REGISTER(X_IN_REG) & X_HOME) == 0)
+    {
+        if (count++ >= MAX_STEPS)
+            return 0;
+
+        step_x(0);
+    }
+
+    return 1;
+}
+
+/* Move Z axis to HOME */
+int home_z(void)
+{
+    int count = 0;
+
+    while ((READ_REGISTER(Z_IN_REG) & Z_HOME) == 0)
+    {
+        if (count++ >= MAX_STEPS)
+            return 0;
+
+        step_z(0);
+    }
+
+    return 1;
+}
+
+/* Move X by a specified number of steps */
+int move_x(int steps)
+{
+    int direction = (steps > 0);
+    int count = (steps > 0) ? steps : -steps;
+    int i;
+
+    for (i = 0; i < count; i++)
+    {
+        if (direction &&
+            (READ_REGISTER(X_IN_REG) & X_END))
+            return 0;
+
+        if (!direction &&
+            (READ_REGISTER(X_IN_REG) & X_HOME))
+            return 0;
+
+        step_x(direction);
+    }
+
+    return 1;
+}
+
+/* Move Z by a specified number of steps */
+int move_z(int steps)
+{
+    int direction = (steps > 0);
+    int count = (steps > 0) ? steps : -steps;
+    int i;
+
+    for (i = 0; i < count; i++)
+    {
+        if (direction &&
+            (READ_REGISTER(Z_IN_REG) & Z_END))
+            return 0;
+
+        if (!direction &&
+            (READ_REGISTER(Z_IN_REG) & Z_HOME))
+            return 0;
+
+        step_z(direction);
+    }
+
+    return 1;
+}
+
+/* Convert centimetres into motor steps */
+int cm_to_steps(float cm)
+{
+    return (int)(cm * STEPS_PER_CM + 0.5f);
+}
+
+/* Main program */
+void fw_main(void)
+{
+    int i;
+    int x_previous;
+    int z_previous;
+    int x_current;
+    int z_current;
+
+    float angle;
+    float x_cm;
+    float z_cm;
+
+    /* Configure GPIO outputs */
+    WRITE_REGISTER(X_DIR_REG, 0x07);
+    WRITE_REGISTER(Z_DIR_REG, 0x1C);
+
+    WRITE_REGISTER(X_OUT_REG, 0);
+    WRITE_REGISTER(Z_OUT_REG, 0);
+
+    delay();
+
+    printf("Circle drawing started\n");
+
+    /* First move both axes to HOME */
+    if (!home_x() || !home_z())
+    {
+        printf("Homing failed. Check sensors.\n");
+        return;
+    }
+
+    printf("Both axes at HOME\n");
+
+    /*
+       Move to starting point:
+       X = 7.25 cm
+       Z = 3.25 cm
+    */
+
+    if (!move_x(cm_to_steps(7.25f)))
+    {
+        printf("X positioning failed\n");
+        return;
+    }
+
+    if (!move_z(cm_to_steps(3.25f)))
+    {
+        printf("Z positioning failed\n");
+        return;
+    }
+
+    printf("Reached circle starting point\n");
+    printf("Starting point: X=7.25, Z=3.25\n");
+
+    /*
+       The pen must be lowered here.
+       Add your pen-control instruction if available.
+    */
+
+    x_previous = cm_to_steps(7.25f);
+    z_previous = cm_to_steps(3.25f);
+
+    /* Draw the circle in 360 small movements */
+    for (i = 1; i <= 360; i++)
+    {
+        angle = (float)i * PI / 180.0f;
+
+        x_cm = CENTER_X + RADIUS * cosf(angle);
+        z_cm = CENTER_Z + RADIUS * sinf(angle);
+
+        x_current = cm_to_steps(x_cm);
+        z_current = cm_to_steps(z_cm);
+
+        if (!move_x(x_current - x_previous))
+        {
+            printf("X-axis limit reached\n");
+            return;
+        }
+
+        if (!move_z(z_current - z_previous))
+        {
+            printf("Z-axis limit reached\n");
+            return;
+        }
+
+        x_previous = x_current;
+        z_previous = z_current;
+    }
+
+    printf("Circle drawing completed\n");
+
+    /* Disable motors */
+    WRITE_REGISTER(X_OUT_REG, 0);
+    WRITE_REGISTER(Z_OUT_REG, 0);
+}
