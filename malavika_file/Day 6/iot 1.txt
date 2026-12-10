@@ -1,0 +1,46 @@
+#include <stdio.h>
+#include "halo.h"
+
+#define GPIO_DIR      0x40000000
+#define GPIO_OUT      0x40000008
+
+#define PWM0_PERIOD   0x40004000
+#define PWM0_DUTY     0x40004004
+#define PWM0_CTRL     0x40004008
+
+// 40 MHz timing base: 40,000,000 / 2000 Hz = 20,000 period counts
+#define TONE_FREQ_HZ  2000
+#define PERIOD_COUNTS (40000000 / TONE_FREQ_HZ)
+#define DUTY_50_PCT   (PERIOD_COUNTS / 2)
+
+int fw_main(void)
+{
+    // Enable 7-segment display
+    WRITE_REGISTER(GPIO_DIR, 0xFF);
+    WRITE_REGISTER(GPIO_OUT, 0x00);
+
+    // Configure PWM 0 once before the loop
+    WRITE_REGISTER(PWM0_PERIOD, PERIOD_COUNTS);
+    WRITE_REGISTER(PWM0_DUTY, 0);
+    WRITE_REGISTER(PWM0_CTRL, 0x01);
+
+    // Count from 0 to 99 once and stop
+    for (int num = 0; num <= 99; num++)
+    {
+        int digit0 = num / 10;
+        int digit1 = num % 10;
+
+        // Display number
+        WRITE_REGISTER(GPIO_OUT, (digit1 << 4) | digit0);
+
+        // Beep ON (50% duty cycle)
+        WRITE_REGISTER(PWM0_DUTY, DUTY_50_PCT);
+        delay_us(80);
+
+        // Beep OFF (0% duty cycle)
+        WRITE_REGISTER(PWM0_DUTY, 0);
+        delay_us(140);
+    }
+
+    return 0;
+}
